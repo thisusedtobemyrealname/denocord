@@ -1,0 +1,49 @@
+services:
+  denocord:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: denocord
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DENO_KV_PATH: /app/data/denocord.kv
+      COMMANDS_DIR: /app/src/commands
+      COMPONENTS_DIR: /app/src/components
+    volumes:
+      - denocord_data:/app/data
+
+  denocord-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: denocord-dev
+    profiles:
+      - dev
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      DENO_KV_PATH: /app/data/denocord.kv
+      COMMANDS_DIR: /app/src/commands
+      COMPONENTS_DIR: /app/src/components
+    command:
+      - run
+      - --unstable-kv
+      - --watch
+      - --allow-env
+      - --allow-net
+      - --allow-read
+      - --allow-write
+      - src/main.ts
+    volumes:
+      - ./src:/app/src
+      - ./deno.json:/app/deno.json:ro
+      - denocord_data_dev:/app/data
+
+volumes:
+  denocord_data:
+  denocord_data_dev:
