@@ -13,6 +13,7 @@ ENV NODE_ENV=production
 ENV DENO_KV_PATH=/app/data/denocord.kv
 ENV COMMANDS_DIR=/app/src/commands
 ENV COMPONENTS_DIR=/app/src/components
+ENV LISTENERS_DIR=/app/src/listeners
 
 VOLUME ["/app/data"]
 

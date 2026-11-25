@@ -1,14 +1,16 @@
 import {
+  type ChatInputCommandInteraction,
   Client,
   Collection,
   Events,
   GatewayIntentBits,
+  type Message,
   REST,
-  type ChatInputCommandInteraction,
 } from 'npm:discord.js@14.26.2';
 
 import { loadCommands } from './command-loader.ts';
 import { loadComponents } from './component-loader.ts';
+import { loadListeners } from './listener-loader.ts';
 import { syncApplicationCommands } from './command-sync.ts';
 import { CooldownManager } from './cooldown.ts';
 import { createInteractionContext } from './db-context.ts';
@@ -16,6 +18,7 @@ import type {
   FrameworkCommand,
   FrameworkComponent,
   FrameworkConfig,
+  FrameworkMessageHandler,
   SupportedComponentInteraction,
 } from './types.ts';
 import { formatDuration, parseDuration } from './utils/time.ts';
@@ -33,19 +36,32 @@ interface SyncSummary {
 
 export class DenoCord {
   private readonly config: FrameworkConfig;
-  private readonly client: Client;
   private readonly cooldowns = new CooldownManager();
 
+  // Created in start(): the gateway intents depend on which listeners are loaded.
+  private client!: Client;
   private kv!: Deno.Kv;
   private commands = new Collection<string, FrameworkCommand>();
   private components: FrameworkComponent[] = [];
+  private listeners: FrameworkMessageHandler[] = [];
   private commandPayloads: Array<Record<string, unknown>> = [];
 
   constructor(config: FrameworkConfig) {
     this.config = config;
-    this.client = new Client({
-      intents: [GatewayIntentBits.Guilds],
-    });
+  }
+
+  private createClient(): Client {
+    const intents = new Set<GatewayIntentBits>([
+      GatewayIntentBits.Guilds,
+      ...(this.config.intents ?? []),
+    ]);
+    if (this.listeners.length) {
+      // MessageContent is a privileged intent: enable it in the Developer Portal (Bot tab).
+      intents.add(GatewayIntentBits.GuildMessages);
+      intents.add(GatewayIntentBits.MessageContent);
+    }
+
+    return new Client({ intents: [...intents] });
   }
 
   async start(): Promise<void> {
@@ -73,9 +89,20 @@ export class DenoCord {
       );
     }
 
+    this.listeners = [...(this.config.messageHandlers ?? [])];
+    if (this.config.listenersDir) {
+      const listenerLoadResult = await loadListeners(this.config.listenersDir);
+      this.listeners.push(...listenerLoadResult.listeners);
+      console.log(
+        `[listeners] loaded ${listenerLoadResult.listeners.length} handlers from ${listenerLoadResult.filesLoaded} files (${listenerLoadResult.disabled} disabled).`,
+      );
+    }
+
     console.log(
       `[commands] loaded ${this.commands.size} commands from ${commandLoadResult.filesLoaded} files.`,
     );
+
+    this.client = this.createClient();
 
     const syncTarget = this.resolveSyncTarget();
     const rest = new REST({ version: '10' }).setToken(this.config.token);
@@ -83,11 +110,15 @@ export class DenoCord {
 
     if (syncResult.mode === 'guild') {
       console.log(
-        `[sync] ${syncResult.changed ? 'updated' : 'no changes'} for ${syncResult.targetCount} guild(s), ${syncResult.changedTargetCount} changed (${syncResult.commandCount} command schemas).`,
+        `[sync] ${
+          syncResult.changed ? 'updated' : 'no changes'
+        } for ${syncResult.targetCount} guild(s), ${syncResult.changedTargetCount} changed (${syncResult.commandCount} command schemas).`,
       );
     } else {
       console.log(
-        `[sync] ${syncResult.changed ? 'updated' : 'no changes'} for global commands (${syncResult.commandCount} total).`,
+        `[sync] ${
+          syncResult.changed ? 'updated' : 'no changes'
+        } for global commands (${syncResult.commandCount} total).`,
       );
     }
 
@@ -98,6 +129,13 @@ export class DenoCord {
     this.client.on(Events.InteractionCreate, (interaction) => {
       void this.onInteraction(interaction);
     });
+
+    if (this.listeners.length) {
+      console.log(`[listeners] active: ${this.listeners.map((h) => h.name).join(', ')}`);
+      this.client.on(Events.MessageCreate, (message) => {
+        void this.onMessage(message);
+      });
+    }
 
     await this.client.login(this.config.token);
   }
@@ -159,7 +197,9 @@ export class DenoCord {
 
       if (code === 20012 || status === 403) {
         throw new Error(
-          `Discord command sync failed (code ${code || 'unknown'}, status ${status || 'unknown'}). This usually means DISCORD_TOKEN and DISCORD_CLIENT_ID are from different applications, or the token is invalid for this app. Also verify DISCORD_GUILD_ID / DISCORD_GUILD_IDS only include guilds where this bot exists.`,
+          `Discord command sync failed (code ${code || 'unknown'}, status ${
+            status || 'unknown'
+          }). This usually means DISCORD_TOKEN and DISCORD_CLIENT_ID are from different applications, or the token is invalid for this app. Also verify DISCORD_GUILD_ID / DISCORD_GUILD_IDS only include guilds where this bot exists.`,
           { cause: error as Error },
         );
       }
@@ -169,7 +209,7 @@ export class DenoCord {
   }
 
   stop(): void {
-    this.client.destroy();
+    this.client?.destroy();
     this.kv.close();
   }
 
@@ -244,6 +284,27 @@ export class DenoCord {
     }
   }
 
+  private async onMessage(message: Message): Promise<void> {
+    // Never react to bots (including ourselves) or to DMs.
+    if (message.author.bot || !message.inGuild()) {
+      return;
+    }
+
+    const ctx = createInteractionContext({
+      kv: this.kv,
+      client: this.client,
+      interaction: { user: message.author, guildId: message.guildId },
+    });
+
+    for (const handler of this.listeners) {
+      try {
+        await handler.execute(message, ctx);
+      } catch (error) {
+        console.error(`[message:${handler.name}] handler failed`, error);
+      }
+    }
+  }
+
   private async handleChatCommand(interaction: ChatInputCommandInteraction): Promise<void> {
     const command = this.commands.get(interaction.commandName);
     if (!command) {
@@ -275,12 +336,17 @@ export class DenoCord {
       await command.execute(interaction, ctx);
     } catch (error) {
       console.error(`[command:${command.name}] execution failed`, error);
-      await this.replySafely(interaction, 'An unexpected error occurred while running this command.');
+      await this.replySafely(
+        interaction,
+        'An unexpected error occurred while running this command.',
+      );
     }
   }
 
   private async handleComponent(interaction: SupportedComponentInteraction): Promise<void> {
-    const handler = this.components.find((entry) => matchesCustomId(entry.customId, interaction.customId));
+    const handler = this.components.find((entry) =>
+      matchesCustomId(entry.customId, interaction.customId)
+    );
 
     if (!handler) {
       return;
@@ -296,7 +362,10 @@ export class DenoCord {
       await handler.execute(interaction, ctx);
     } catch (error) {
       console.error(`[component:${String(handler.customId)}] execution failed`, error);
-      await this.replySafely(interaction, 'An unexpected error occurred while handling this interaction.');
+      await this.replySafely(
+        interaction,
+        'An unexpected error occurred while handling this interaction.',
+      );
     }
   }
 

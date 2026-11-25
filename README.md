@@ -5,6 +5,7 @@ A zero-boilerplate Discord bot framework powered by Deno + discord.js v14.
 ## What is implemented
 
 - File-based command routing from `src/commands`
+- File-based message listeners from `src/listeners` (adds the message intents only when one is enabled)
 - Automatic Discord command syncing with local-vs-remote diff detection
 - Environment-aware sync target:
 - Development + guild id -> guild sync
@@ -26,11 +27,21 @@ src/
 		sheet.ts
 	components/
 		create_sheet.ts
+	listeners/
+		ai-chat.ts
+	ai/
+		chat-handler.ts
+		config.ts
+		context.ts
+		limits.ts
+		openrouter.ts
+		persona.md
 	framework/
 		bot.ts
 		command-loader.ts
 		command-sync.ts
 		component-loader.ts
+		listener-loader.ts
 		cooldown.ts
 		db-context.ts
 		index.ts
@@ -154,6 +165,7 @@ docker run -d \
 	-e DENO_KV_PATH=/app/data/denocord.kv \
 	-e COMMANDS_DIR=/app/src/commands \
 	-e COMPONENTS_DIR=/app/src/components \
+	-e LISTENERS_DIR=/app/src/listeners \
 	-v denocord_data:/app/data \
 	denocord:latest
 ```
@@ -167,13 +179,44 @@ docker run -d \
 - `SYNC_MODE` (`auto` | `guild` | `global`, default `auto`)
 - `COMMANDS_DIR` (default `./src/commands`)
 - `COMPONENTS_DIR` (default `./src/components`)
+- `LISTENERS_DIR` (default `./src/listeners`)
 - `DENO_KV_PATH` (optional KV path)
 - `NODE_ENV` (`development` or `production`)
+- `OPENROUTER_API_KEY` and `AI_*` (optional, see [AI chat](#ai-chat-openrouter) and `.env.example`)
 
 Recommended pattern:
 
 - Development: set `SYNC_MODE=auto` and provide one or more guild ids via `DISCORD_GUILD_IDS`.
 - Production: set `SYNC_MODE=global` and remove guild ids.
+
+## AI chat (OpenRouter)
+
+Set `OPENROUTER_API_KEY` and the bot becomes a chat companion. It replies when someone **@mentions**
+it, **replies** to one of its messages, or says one of its **trigger words** (default:
+`AI_BOT_NAME`). It never replies to every message.
+
+Setup:
+
+1. In the Discord Developer Portal > Bot, enable **Message Content Intent** (privileged).
+2. Fill the `AI_*` / `OPENROUTER_*` values in `.env` (see `.env.example`).
+3. Edit the persona in `src/ai/persona.md` (`{bot}` and `{server}` are filled in). It is re-read on
+   every reply, so edits apply without a restart in dev mode.
+
+What it does:
+
+- Sends the persona plus the last `AI_HISTORY_LIMIT` channel messages as context.
+- `AI_MODELS` is a priority list; with more than one, OpenRouter falls through them on errors.
+  `openrouter/free` picks a random free model (the actual model is logged per reply).
+- Retries once on rate limits, timeouts, 5xx and empty replies; otherwise replies with
+  `AI_BUSY_MESSAGE` and refunds the user's quota.
+- Per-user cooldown (`AI_USER_COOLDOWN`, reacts with ⏳), per-user and per-server daily caps
+  (`AI_USER_DAILY_LIMIT`, `AI_SERVER_DAILY_LIMIT`, reset 00:00 UTC). Counters live in Deno KV and
+  are updated atomically, so they survive restarts and can't be raced past.
+- Shows the typing indicator, splits long replies on stanza/line boundaries (max 2 messages), and
+  sends with `allowedMentions` disabled: model output can never ping `@everyone` or anyone.
+- `/usage` shows a member their remaining replies for the day.
+
+Run `deno task test` for the AI module's tests (uses an in-memory KV and a local mock API).
 
 ## Command authoring
 
@@ -211,6 +254,18 @@ Each component file in `src/components` must export:
 - `execute(interaction, ctx)`
 
 This allows modal/button/select-menu handlers to receive the same `ctx` KV helpers.
+
+## Listener authoring
+
+Each listener file in `src/listeners` must export a default object with:
+
+- `name: string`
+- `enabled?: boolean` (set `false` to skip registration, e.g. when an env var is missing)
+- `execute(message, ctx)`
+
+Listeners receive guild messages from real users only (bots and DMs are filtered out) with the same
+`ctx` as commands. With at least one enabled listener, the framework requests the `GuildMessages`
+and `MessageContent` intents; enable **Message Content Intent** in the Developer Portal.
 
 ## KV context helpers
 

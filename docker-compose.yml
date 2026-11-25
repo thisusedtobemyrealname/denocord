@@ -12,6 +12,7 @@ services:
       DENO_KV_PATH: /app/data/denocord.kv
       COMMANDS_DIR: /app/src/commands
       COMPONENTS_DIR: /app/src/components
+      LISTENERS_DIR: /app/src/listeners
     volumes:
       - denocord_data:/app/data
 
@@ -30,6 +31,7 @@ services:
       DENO_KV_PATH: /app/data/denocord.kv
       COMMANDS_DIR: /app/src/commands
       COMPONENTS_DIR: /app/src/components
+      LISTENERS_DIR: /app/src/listeners
     command:
       - run
       - --unstable-kv

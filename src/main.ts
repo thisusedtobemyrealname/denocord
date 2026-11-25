@@ -96,6 +96,7 @@ const framework = new DenoCord({
   clientId,
   commandsDir: resolve(Deno.env.get('COMMANDS_DIR') ?? './src/commands'),
   componentsDir: resolve(Deno.env.get('COMPONENTS_DIR') ?? './src/components'),
+  listenersDir: resolve(Deno.env.get('LISTENERS_DIR') ?? './src/listeners'),
   kvPath: Deno.env.get('DENO_KV_PATH') ?? undefined,
   sync: {
     mode: (syncMode as 'auto' | 'guild' | 'global' | undefined) ?? 'auto',

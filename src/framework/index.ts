@@ -5,6 +5,7 @@ export type {
   FrameworkCommand,
   FrameworkComponent,
   FrameworkConfig,
+  FrameworkMessageHandler,
   InteractionContext,
   KeyInput,
   SupportedComponentInteraction,
