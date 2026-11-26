@@ -50,6 +50,7 @@ async function requestOnce(config: AiConfig, messages: ChatMessage[]): Promise<C
     max_tokens: config.maxTokens,
     ...(config.models.length === 1 ? { model: config.models[0] } : { models: config.models }),
     ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
+    ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
   };
 
   let response: Response;

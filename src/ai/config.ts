@@ -15,6 +15,8 @@ export interface AiConfig {
   historyLimit: number;
   maxTokens: number;
   temperature?: number;
+  /** Sent as `reasoning_effort` when set, e.g. "none" to turn thinking off on Ollama. */
+  reasoningEffort?: string;
   timeoutMs: number;
   userCooldownMs: number;
   userDailyLimit: number;
@@ -87,6 +89,7 @@ export function loadAiConfig(): AiConfig | null {
     historyLimit: Math.min(int('AI_HISTORY_LIMIT', 20), 100),
     maxTokens: int('AI_MAX_TOKENS', 800),
     temperature,
+    reasoningEffort: Deno.env.get('AI_REASONING_EFFORT')?.trim() || undefined,
     timeoutMs: duration('AI_TIMEOUT', '25s'),
     userCooldownMs: duration('AI_USER_COOLDOWN', '5s'),
     userDailyLimit: int('AI_USER_DAILY_LIMIT', 35),

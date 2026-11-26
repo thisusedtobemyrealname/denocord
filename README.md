@@ -216,6 +216,21 @@ What it does:
   sends with `allowedMentions` disabled: model output can never ping `@everyone` or anyone.
 - `/usage` shows a member their remaining replies for the day.
 
+### Using a local model (Ollama)
+
+Ollama serves the same `/chat/completions` API, so no code changes are needed:
+
+```
+OPENROUTER_BASE_URL=http://host.docker.internal:11434/v1   # http://localhost:11434/v1 outside Docker
+OPENROUTER_API_KEY=ollama        # any non-empty value; Ollama ignores it
+AI_MODELS=gemma4:12b             # one model only: Ollama does not support the fallback list
+AI_REASONING_EFFORT=none         # turn thinking off: faster, and it can't use up AI_MAX_TOKENS
+AI_TIMEOUT=60s                   # allow for the model loading after it has been idle
+```
+
+Raise Ollama's context length (app Settings slider) to 16K or more. At the default 4096 the
+history, persona and reply budget don't fit, and Ollama truncates the prompt without an error.
+
 Run `deno task test` for the AI module's tests (uses an in-memory KV and a local mock API).
 
 ## Command authoring
